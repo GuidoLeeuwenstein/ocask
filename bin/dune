@@ -1,0 +1,4 @@
+(executable
+ (public_name ocask)
+ (name main)
+ (libraries ocask))
