@@ -19,7 +19,7 @@
  (name ocask)
  (synopsis "A short synopsis")
  (description "A longer description")
- (depends ocaml)
+ (depends ocaml  (core (= v0.17.2)))
  (tags
   ("add topics" "to describe" your project)))
 
