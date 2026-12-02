@@ -1,14 +1,15 @@
 open! Core
 
 type state = Todo | In_progress | Done
-type task_id = int64
+type task_id = Int32.t [@@deriving sexp]
 
 type task = {
-    id: int;
+    id: task_id;
     summary: string;
-    prio: string;
+    prio: string option;
     time_stamps: string list;
   }
+[@@deriving sexp]
 
 type action =
   | Create of {
@@ -31,17 +32,36 @@ let write_to_file obj =
    Out_channel.output_char c '\n';
    Out_channel.close c
 
+let task_id_of_hex (s : string) : task_id = Int32.of_string ("0x" ^ s)
+
+let get_state () =
+  let c = In_channel.create "tmp" in
+  In_channel.input_lines c
+  |> List.fold ~init:Int32.Map.empty ~f:(fun acc line ->
+         match String.split line ~on:',' with
+         | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
+            let id = task_id_of_hex id in
+            Map.set acc ~key:id ~data:{ id; summary; prio=None; time_stamps=[]}
+         | [id; "ADD"; "PRIO"; prio; _] ->
+            let id = task_id_of_hex id in
+            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some prio }))
+         | [id; "ADD"; "SUMMARY"; summary; _] ->
+            let id = task_id_of_hex id in
+            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = summary}))
+         | _ -> acc
+                                         )
+
 let serialize =
   let current_time = Time_float.to_string_utc @@ Time_float.now () in
   function
-    | Create { id; summary } -> write_to_file @@ Printf.sprintf "CREATE,%LX,SUMMARY,%s,%s" id summary current_time
-    | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "ADD,%LX,PRIO,%s,%s" id prio current_time
-    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "ADD,%LX,SUMMARY,%s,%s" id summary  current_time
+    | Create { id; summary } -> write_to_file @@ Printf.sprintf "%lX,CREATE,SUMMARY,%s,%s" id summary current_time
+    | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "%lX,ADD,PRIO,%s,%s" id prio current_time
+    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "%lX,ADD,SUMMARY,%s,%s" id summary  current_time
     | LogTime {id; timestamp} -> write_to_file "Not yet impl"
     | _ -> ()
 
 let get_new_id () =
-  Random.bits64 ()
+  Random.int32 Int32.max_value
 
 let add = function
   | [] -> Printf.printf("Add can only be used in conjuction with some text\n")
@@ -65,13 +85,18 @@ let add = function
 
 
 let update args = ()
-let list args = ()
+let list () =
+  get_state ()
+  |> [%sexp_of: task Int32.Map.t]
+  |> Sexp.to_string_hum
+  |> print_endline
+
 let remove args = ()
 
 let run = function
   | "add" :: tail -> add tail
   | "update" :: tail -> ()
-  | "list" :: tail -> ()
+  | "list" :: _ -> list ()
   | "remove" :: tail -> ()
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
