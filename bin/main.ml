@@ -1,18 +1,26 @@
 open! Core
 
-type state = Todo | In_progress | On_hold | Done
+type state = Todo | In_progress | On_hold | Done [@@deriving sexp]
 let state_of_string = function
   | "Todo" -> Some Todo
   | "In_progress" -> Some In_progress
   | "On_hold" -> Some On_hold
   | "Done" -> Some Done
   | _ -> None
-type task_id = Int32.t [@@deriving sexp, string]
+
+let string_of_state = function
+  |  Todo -> "Todo"
+  |  In_progress -> "In_progress"
+  |  On_hold -> "On_hold"
+  |  Done -> "Done"
+
+type task_id = Int32.t [@@deriving sexp]
 
 type task = {
     id: task_id;
     summary: string;
     prio: string option;
+    state: string option;
     time_stamps: string list;
   }
 [@@deriving sexp]
@@ -48,13 +56,16 @@ let get_state () =
          match String.split line ~on:',' with
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
             let id = task_id_of_hex id in
-            Map.set acc ~key:id ~data:{ id; summary; prio=None; time_stamps=[]}
+            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None; time_stamps=[]}
          | [id; "ADD"; "PRIO"; prio; _] ->
             let id = task_id_of_hex id in
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some prio }))
          | [id; "ADD"; "SUMMARY"; summary; _] ->
             let id = task_id_of_hex id in
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = summary}))
+         | [id; "ADD"; "STATE"; state; _] ->
+            let id = task_id_of_hex id in
+            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some state}))
          | _ -> acc
                                          )
 
@@ -63,9 +74,10 @@ let serialize =
   function
     | Create { id; summary } -> write_to_file @@ Printf.sprintf "%lX,CREATE,SUMMARY,%s,%s" id summary current_time
     | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "%lX,ADD,PRIO,%s,%s" id prio current_time
-    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "%lX,ADD,SUMMARY,%s,%s" id summary  current_time
+    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "%lX,ADD,SUMMARY,%s,%s" id summary current_time
+    | Add {id; prio=None; summary=None; state=Some state} -> write_to_file @@ Printf.sprintf "%lX,ADD,STATE,%s,%s" id (string_of_state state) current_time
     | LogTime {id; timestamp} -> write_to_file "Not yet impl"
-    | _ -> ()
+    | _ -> eprintf "not yett implemented"
 
 let get_new_id () =
   match Map.max_elt (get_state ()) with
@@ -84,6 +96,12 @@ let add = function
              serialize (Create {
                 id = id;
                 summary = String.concat ~sep:" " text;
+               });
+             serialize (Add {
+                            id = id;
+                            prio=None;
+                            summary=None;
+                            state = Some Todo
                });
              List.iter ~f:(fun (x, y) ->
                  match x with
@@ -105,7 +123,7 @@ let update = function
           | Some s -> serialize (Add{id=Int32.of_string id; prio=None; summary=None; state=Some s})
           | None -> eprintf "%s is not a valid state" value)
        | _ -> eprintf "Unknown command %s" cmd)
-  | _ -> ()
+  | _ -> eprintf "Unknown unknown format"
 
 
 let list () =
@@ -116,7 +134,7 @@ let list () =
 
 let run = function
   | "add" :: tail -> add tail
-  | "update" :: tail -> ()
+  | "update" :: tail -> update tail
   | "list" :: _ -> list ()
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
