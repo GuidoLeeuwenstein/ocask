@@ -21,24 +21,22 @@ type task = {
     summary: string;
     prio: string option;
     state: string option;
-    time_stamps: string list;
   }
-[@@deriving sexp]
+              [@@deriving sexp]
+
+type change =
+  |Summary of string
+  |Prio of string
+  |State of state
 
 type action =
   | Create of {
      id: task_id;
       summary: string;
     }
-  | Add of {
+  | Set of {
       id: task_id;
-      summary: string option;
-      prio: string option;
-      state: state option;
-    }
-  | LogTime of {
-      id: task_id;
-      timestamp: string;
+      change: change;
     }
 
 let write_to_file obj =
@@ -56,7 +54,7 @@ let get_state () =
          match String.split line ~on:',' with
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
             let id = task_id_of_hex id in
-            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None; time_stamps=[]}
+            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None}
          | [id; "ADD"; "PRIO"; prio; _] ->
             let id = task_id_of_hex id in
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some prio }))
@@ -68,46 +66,39 @@ let get_state () =
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some state}))
          | _ -> acc
                                          )
+let encode_change = function
+  | Summary s -> "SUMMARY", s
+  | Prio p -> "PRIO", p
+  | State s -> "STATE", string_of_state s
 
-let serialize =
+let serialize action =
   let current_time = Time_float.to_string_utc @@ Time_float.now () in
-  function
-    | Create { id; summary } -> write_to_file @@ Printf.sprintf "%lX,CREATE,SUMMARY,%s,%s" id summary current_time
-    | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "%lX,ADD,PRIO,%s,%s" id prio current_time
-    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "%lX,ADD,SUMMARY,%s,%s" id summary current_time
-    | Add {id; prio=None; summary=None; state=Some state} -> write_to_file @@ Printf.sprintf "%lX,ADD,STATE,%s,%s" id (string_of_state state) current_time
-    | LogTime {id; timestamp} -> write_to_file "Not yet impl"
-    | _ -> eprintf "not yett implemented"
+  let id, kind, (field, value) =
+    match action with
+    | Create { id; summary } -> id, "CREATE", ("SUMMARY", summary)
+    | Set {id; change} -> id, "ADD", encode_change change
+    in
+    write_to_file @@ sprintf "%lX,%s,%s,%s,%s" id kind field value current_time
 
 let get_new_id () =
   match Map.max_elt (get_state ()) with
   | Some (max_id, _) -> Int32.succ max_id
   | None -> 1l
 
-let add = function
-  | [] -> Printf.printf("Add can only be used in conjuction with some text\n")
-  | args -> let rec aux (text, modif) = function
-              | x :: y :: tail when String.is_prefix ~prefix: "-" x -> aux (text, (x, y)::modif) tail
-              | x :: tail -> aux (x::text, modif) tail
-              | [] -> (List.rev text, List.rev modif)
-            in
-            let (text, modif) = aux ([], []) args in
-            let id = get_new_id () in
-             serialize (Create {
-                id = id;
-                summary = String.concat ~sep:" " text;
-               });
-             serialize (Add {
-                            id = id;
-                            prio=None;
-                            summary=None;
-                            state = Some Todo
-               });
-             List.iter ~f:(fun (x, y) ->
-                 match x with
-                     | "-p" -> serialize (Add {id=id; summary=None; prio=Some y; state=None})
-                     | _ -> ()
-               ) modif
+let add args =
+  let rec parse words prio = function
+    | "-p" :: p :: rest -> parse words (Some p) rest
+    | word :: rest -> parse (word :: words) prio rest
+    | [] -> String.concat ~sep:" " (List.rev words), prio
+    in
+    match parse [] None args with
+    | "", _ -> eprintf "Add needs some words for the summary"
+    | summary, prio when (String.mem summary 's') -> eprintf "Summary contains a comma which is unsupported"
+    | summary, prio ->
+       let id = get_new_id () in
+       serialize (Create {id = id; summary = summary});
+       serialize (Set {id = id;change = State Todo});
+       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}))
 
 let is_valid_id = fun id ->
   Map.mem (get_state ()) id
@@ -120,7 +111,7 @@ let update = function
        (match cmd with
        | "state" ->
           (match state_of_string value with
-          | Some s -> serialize (Add{id=Int32.of_string id; prio=None; summary=None; state=Some s})
+          | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
           | None -> eprintf "%s is not a valid state" value)
        | _ -> eprintf "Unknown command %s" cmd)
   | _ -> eprintf "Unknown unknown format"
