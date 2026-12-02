@@ -61,7 +61,9 @@ let serialize =
     | _ -> ()
 
 let get_new_id () =
-  Random.int32 Int32.max_value
+  match Map.max_elt (get_state ()) with
+  | Some (max_id, _) -> Int32.succ max_id
+  | None -> 1l
 
 let add = function
   | [] -> Printf.printf("Add can only be used in conjuction with some text\n")
@@ -85,6 +87,7 @@ let add = function
 
 
 let update args = ()
+
 let list () =
   get_state ()
   |> [%sexp_of: task Int32.Map.t]
@@ -92,6 +95,7 @@ let list () =
   |> print_endline
 
 let remove args = ()
+
 
 let run = function
   | "add" :: tail -> add tail
