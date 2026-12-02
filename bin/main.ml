@@ -1,7 +1,13 @@
 open! Core
 
-type state = Todo | In_progress | Done
-type task_id = Int32.t [@@deriving sexp]
+type state = Todo | In_progress | On_hold | Done
+let state_of_string = function
+  | "Todo" -> Some Todo
+  | "In_progress" -> Some In_progress
+  | "On_hold" -> Some On_hold
+  | "Done" -> Some Done
+  | _ -> None
+type task_id = Int32.t [@@deriving sexp, string]
 
 type task = {
     id: task_id;
@@ -20,6 +26,7 @@ type action =
       id: task_id;
       summary: string option;
       prio: string option;
+      state: state option;
     }
   | LogTime of {
       id: task_id;
@@ -80,13 +87,26 @@ let add = function
                });
              List.iter ~f:(fun (x, y) ->
                  match x with
-                     | "-p" -> serialize (Add {id=id; summary=None; prio=Some y;})
+                     | "-p" -> serialize (Add {id=id; summary=None; prio=Some y; state=None})
                      | _ -> ()
                ) modif
 
+let is_valid_id = fun id ->
+  Map.mem (get_state ()) id
 
+let update = function
+  | [] -> Printf.printf("Update can only be called with an action and an id")
+  | id :: cmd :: value :: _ ->
+     if not @@ Map.mem (get_state()) (Int32.of_string id) then
+       eprintf "No task with id %s" id else
+       (match cmd with
+       | "state" ->
+          (match state_of_string value with
+          | Some s -> serialize (Add{id=Int32.of_string id; prio=None; summary=None; state=Some s})
+          | None -> eprintf "%s is not a valid state" value)
+       | _ -> eprintf "Unknown command %s" cmd)
+  | _ -> ()
 
-let update args = ()
 
 let list () =
   get_state ()
@@ -94,14 +114,10 @@ let list () =
   |> Sexp.to_string_hum
   |> print_endline
 
-let remove args = ()
-
-
 let run = function
   | "add" :: tail -> add tail
   | "update" :: tail -> ()
   | "list" :: _ -> list ()
-  | "remove" :: tail -> ()
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
 let () =
