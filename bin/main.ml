@@ -1,6 +1,7 @@
 open! Core
 
 type state = Todo | In_progress | Done
+type task_id = int64
 
 type task = {
     id: int;
@@ -11,16 +12,16 @@ type task = {
 
 type action =
   | Create of {
-      id: int;
+     id: task_id;
       summary: string;
     }
   | Add of {
-      id: int;
+      id: task_id;
       summary: string option;
       prio: string option;
     }
   | LogTime of {
-      id: int;
+      id: task_id;
       timestamp: string;
     }
 
@@ -30,14 +31,17 @@ let write_to_file obj =
    Out_channel.output_char c '\n';
    Out_channel.close c
 
-let serialize = function
-    | Create { id; summary } -> write_to_file @@ Printf.sprintf "CREATE,%d,SUMMARY,%s,%s" id summary (Time_float.to_string_utc @@ Time_float.now ())
-    | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "ADD,%d,PRIO,%s,%s" id prio (Time_float.to_string_utc @@ Time_float.now ())
-    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "ADD,%d,SUMMARY,%s,%s" id summary (Time_float.to_string_utc @@ Time_float.now ())    | LogTime {id; timestamp} -> write_to_file "Not yet impl"
+let serialize =
+  let current_time = Time_float.to_string_utc @@ Time_float.now () in
+  function
+    | Create { id; summary } -> write_to_file @@ Printf.sprintf "CREATE,%LX,SUMMARY,%s,%s" id summary current_time
+    | Add {id; prio=Some prio; summary=None ;} -> write_to_file @@ Printf.sprintf "ADD,%LX,PRIO,%s,%s" id prio current_time
+    | Add {id; prio=None; summary=Some summary} -> write_to_file @@ Printf.sprintf "ADD,%LX,SUMMARY,%s,%s" id summary  current_time
+    | LogTime {id; timestamp} -> write_to_file "Not yet impl"
     | _ -> ()
 
 let get_new_id () =
-  0
+  Random.bits64 ()
 
 let add = function
   | [] -> Printf.printf("Add can only be used in conjuction with some text\n")
@@ -55,7 +59,6 @@ let add = function
              List.iter ~f:(fun (x, y) ->
                  match x with
                      | "-p" -> serialize (Add {id=id; summary=None; prio=Some y;})
-                     | "-s" -> serialize (Add {id=id; summary=Some y; prio=None;})
                      | _ -> ()
                ) modif
 
