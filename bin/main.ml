@@ -1,6 +1,6 @@
 open! Core
 
-type state = Todo | In_progress | On_hold | Done [@@deriving sexp]
+type state = Todo | In_progress | On_hold | Done
 let state_of_string = function
   | "Todo" -> Some Todo
   | "In_progress" -> Some In_progress
@@ -14,7 +14,7 @@ let string_of_state = function
   |  On_hold -> "On_hold"
   |  Done -> "Done"
 
-type task_id = Int32.t [@@deriving sexp]
+type task_id = Int32.t
 
 type task = {
     id: task_id;
@@ -22,7 +22,6 @@ type task = {
     prio: string option;
     state: string option;
   }
-              [@@deriving sexp]
 
 type change =
   |Summary of string
@@ -93,7 +92,7 @@ let add args =
     in
     match parse [] None args with
     | "", _ -> eprintf "Add needs some words for the summary"
-    | summary, prio when (String.mem summary 's') -> eprintf "Summary contains a comma which is unsupported"
+    | summary, prio when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported"
     | summary, prio ->
        let id = get_new_id () in
        serialize (Create {id = id; summary = summary});
@@ -103,29 +102,38 @@ let add args =
 let is_valid_id = fun id ->
   Map.mem (get_state ()) id
 
-let update = function
-  | [] -> Printf.printf("Update can only be called with an action and an id")
-  | id :: cmd :: value :: _ ->
-     if not @@ Map.mem (get_state()) (Int32.of_string id) then
-       eprintf "No task with id %s" id else
-       (match cmd with
-       | "state" ->
-          (match state_of_string value with
-          | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
-          | None -> eprintf "%s is not a valid state" value)
-       | _ -> eprintf "Unknown command %s" cmd)
-  | _ -> eprintf "Unknown unknown format"
+let update id cmd value =
+  if not @@ Map.mem (get_state()) (Int32.of_string id) then
+    eprintf "No task with id %s" id else
+    (match cmd with
+     | "state" ->
+        (match state_of_string value with
+         | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
+         | None -> eprintf "%s is not a valid state" value)
+     | "prio" ->
+        (match value with
+         | s -> serialize (Set{id=Int32.of_string id; change=Prio s}))
+     | _ -> eprintf "Unknown command %s" cmd)
 
+let ansi_encode_prio = fun x ->
+match Int.of_string x with
+  | n when n <= 30            -> sprintf "\027[44m[%s]\027[0m" x
+  | n when n > 30 && n <= 60  -> sprintf "\027[43m[%s]\027[0m" x
+  | n when n > 60 && n <= 90  -> sprintf "\027[48;5;208m[%s]\027[0m" x
+  | n when n > 90             -> sprintf "\027[48m[%s]\027[0m" x
+  | _ -> eprintf "Invalid prio %s" x; sprintf "[--]"
 
 let list () =
-  get_state ()
-  |> [%sexp_of: task Int32.Map.t]
-  |> Sexp.to_string_hum
-  |> print_endline
+  Map.iter (get_state ()) ~f:(fun x ->
+      printf "[%lx] %s [%s] %s\n" x.id
+        (ansi_encode_prio (Option.value x.prio ~default:"00"))
+        (Option.value x.state ~default:"None")
+        x.summary
+    )
 
 let run = function
   | "add" :: tail -> add tail
-  | "update" :: tail -> update tail
+  | "update" :: id :: cmd :: value :: _ -> update id cmd value
   | "list" :: _ -> list ()
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
