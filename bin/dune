@@ -1,5 +1,5 @@
 (executable
  (public_name ocask)
  (name main)
- (libraries ocask unix core)
+ (libraries ocask unix core xdg)
  (preprocess(pps ppx_jane)))

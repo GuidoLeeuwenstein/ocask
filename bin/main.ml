@@ -38,8 +38,12 @@ type action =
       change: change;
     }
 
+let app_data_file: string =
+  let xdg = Xdg.create ~env:Sys.getenv () in
+  Filename.concat (Xdg.data_dir xdg) "ocask"
+
 let write_to_file obj =
-  let c = Out_channel.create  ~append:true ~perm:0o600 "tmp" in
+  let c = Out_channel.create ~append:true app_data_file in
    Out_channel.output_string c obj;
    Out_channel.output_char c '\n';
    Out_channel.close c
@@ -47,8 +51,7 @@ let write_to_file obj =
 let task_id_of_hex (s : string) : task_id = Int32.of_string ("0x" ^ s)
 
 let get_state () =
-  let c = In_channel.create "tmp" in
-  In_channel.input_lines c
+  In_channel.read_lines app_data_file
   |> List.fold ~init:Int32.Map.empty ~f:(fun acc line ->
          match String.split line ~on:',' with
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
@@ -64,7 +67,8 @@ let get_state () =
             let id = task_id_of_hex id in
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some state}))
          | _ -> acc
-                                         )
+       )
+
 let encode_change = function
   | Summary s -> "SUMMARY", s
   | Prio p -> "PRIO", p
@@ -117,10 +121,10 @@ let update id cmd value =
 
 let ansi_encode_prio = fun x ->
 match x with
-  | n when n <= 30            -> sprintf "\027[1;30;44m[%d]\027[0m" x
-  | n when n > 30 && n <= 60  -> sprintf "\027[1;30;43m[%d]\027[0m" x
-  | n when n > 60 && n <= 90  -> sprintf "\027[1;30;48;5;208m[%d]\027[0m" x
-  | n when n > 90             -> sprintf "\027[1;30;41m[%d]\027[0m" x
+  | n when n <= 30             -> x |> sprintf "\027[1;30;44m[%d]\027[0m"
+  | n when n >  30 && n <= 60  -> x |> sprintf "\027[1;30;43m[%d]\027[0m"
+  | n when n >  60 && n <= 90  -> x |> sprintf "\027[1;30;48;5;208m[%d]\027[0m"
+  | n when n >  90             -> x |> sprintf "\027[1;30;41m[%d]\027[0m"
   | _ -> eprintf "Invalid prio %d" x; sprintf "[--]"
 
 let list () =
@@ -135,9 +139,10 @@ let list () =
     )
 
 let run = function
-  | "add" :: tail -> add tail
-  | "update" :: id :: cmd :: value :: _ -> update id cmd value
+  | "add" :: tail -> add tail;
+  | "update" :: id :: cmd :: value :: _ -> update id cmd value; list ()
   | "list" :: _ -> list ()
+  | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
 let () =
