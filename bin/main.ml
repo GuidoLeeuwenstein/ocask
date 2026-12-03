@@ -19,7 +19,7 @@ type task_id = Int32.t
 type task = {
     id: task_id;
     summary: string;
-    prio: string option;
+    prio: int option;
     state: string option;
   }
 
@@ -56,7 +56,7 @@ let get_state () =
             Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None}
          | [id; "ADD"; "PRIO"; prio; _] ->
             let id = task_id_of_hex id in
-            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some prio }))
+            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string prio) }))
          | [id; "ADD"; "SUMMARY"; summary; _] ->
             let id = task_id_of_hex id in
             Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = summary}))
@@ -116,17 +116,20 @@ let update id cmd value =
      | _ -> eprintf "Unknown command %s" cmd)
 
 let ansi_encode_prio = fun x ->
-match Int.of_string x with
-  | n when n <= 30            -> sprintf "\027[44m[%s]\027[0m" x
-  | n when n > 30 && n <= 60  -> sprintf "\027[43m[%s]\027[0m" x
-  | n when n > 60 && n <= 90  -> sprintf "\027[48;5;208m[%s]\027[0m" x
-  | n when n > 90             -> sprintf "\027[48m[%s]\027[0m" x
-  | _ -> eprintf "Invalid prio %s" x; sprintf "[--]"
+match x with
+  | n when n <= 30            -> sprintf "\027[1;30;44m[%d]\027[0m" x
+  | n when n > 30 && n <= 60  -> sprintf "\027[1;30;43m[%d]\027[0m" x
+  | n when n > 60 && n <= 90  -> sprintf "\027[1;30;48;5;208m[%d]\027[0m" x
+  | n when n > 90             -> sprintf "\027[1;30;41m[%d]\027[0m" x
+  | _ -> eprintf "Invalid prio %d" x; sprintf "[--]"
 
 let list () =
-  Map.iter (get_state ()) ~f:(fun x ->
+  Map.to_alist (get_state ())
+  |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
+  |> List.rev
+  |> List.iter ~f:( fun (_, x) ->
       printf "[%lx] %s [%s] %s\n" x.id
-        (ansi_encode_prio (Option.value x.prio ~default:"00"))
+        (ansi_encode_prio (Option.value x.prio ~default:00 ))
         (Option.value x.state ~default:"None")
         x.summary
     )
