@@ -57,15 +57,13 @@ let get_state () =
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
             let id = task_id_of_hex id in
             Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None}
-         | [id; "ADD"; "PRIO"; prio; _] ->
+         | [id; "ADD"; change; value; _] ->
             let id = task_id_of_hex id in
-            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string prio) }))
-         | [id; "ADD"; "SUMMARY"; summary; _] ->
-            let id = task_id_of_hex id in
-            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = summary}))
-         | [id; "ADD"; "STATE"; state; _] ->
-            let id = task_id_of_hex id in
-            Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some state}))
+            (match change with
+            | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
+            | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
+            | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
+            | _ -> eprintf "Unknown database change %s\n" change; acc )
          | _ -> acc
        )
 
