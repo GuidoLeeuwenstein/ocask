@@ -21,12 +21,14 @@ type task = {
     summary: string;
     prio: int option;
     state: string option;
+    tag: string option;
   }
 
 type change =
   |Summary of string
   |Prio of string
   |State of state
+  |Tag of string
 
 type action =
   | Create of {
@@ -56,13 +58,14 @@ let get_state () =
          match String.split line ~on:',' with
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
             let id = task_id_of_hex id in
-            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None}
+            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None; tag=None}
          | [id; "ADD"; change; value; _] ->
             let id = task_id_of_hex id in
             (match change with
             | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
             | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
             | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
+            | "TAG" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with tag = Some value}))
             | _ -> eprintf "Unknown database change %s\n" change; acc )
          | _ -> acc
        )
@@ -71,6 +74,7 @@ let encode_change = function
   | Summary s -> "SUMMARY", s
   | Prio p -> "PRIO", p
   | State s -> "STATE", string_of_state s
+  | Tag t -> "TAG", t
 
 let serialize action =
   let current_time = Time_float.to_string_utc @@ Time_float.now () in
@@ -87,19 +91,21 @@ let get_new_id () =
   | None -> 1l
 
 let add args =
-  let rec parse words prio = function
-    | "-p" :: p :: rest -> parse words (Some p) rest
-    | word :: rest -> parse (word :: words) prio rest
-    | [] -> String.concat ~sep:" " (List.rev words), prio
+  let rec parse words prio tag = function
+    | "-p" :: p :: rest -> parse words (Some p) tag rest
+    | "-t" :: t :: rest -> parse words prio (Some t) rest
+    | word :: rest -> parse (word :: words) prio tag rest
+    | [] -> String.concat ~sep:" " (List.rev words), prio, tag
     in
-    match parse [] None args with
-    | "", _ -> eprintf "Add needs some words for the summary"
-    | summary, prio when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported"
-    | summary, prio ->
+    match parse [] None None args  with
+    | "", _ , _ -> eprintf "Add needs some words for the summary"
+    | summary, prio, tag when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported"
+    | summary, prio, tag ->
        let id = get_new_id () in
        serialize (Create {id = id; summary = summary});
        serialize (Set {id = id;change = State Todo});
-       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}))
+       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}));
+       Option.iter tag ~f:(fun t -> serialize (Set {id=id; change = Tag t}))
 
 let is_valid_id = fun id ->
   Map.mem (get_state ()) id
@@ -112,9 +118,8 @@ let update id cmd value =
         (match state_of_string value with
          | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
          | None -> eprintf "%s is not a valid state" value)
-     | "prio" ->
-        (match value with
-         | s -> serialize (Set{id=Int32.of_string id; change=Prio s}))
+     | "prio" -> serialize (Set{id=Int32.of_string id; change=Prio value})
+     | "tag" -> serialize (Set{id=Int32.of_string id; change=Tag value})
      | _ -> eprintf "Unknown command %s" cmd)
 
 let ansi_encode_prio = fun x ->
