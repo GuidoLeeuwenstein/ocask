@@ -92,7 +92,7 @@ let get_new_id () =
 
 let add args =
   let rec parse words prio tag = function
-    | "-p" :: p :: rest -> parse words (Some p) tag rest
+    | "-p" :: p :: rest when Option.is_some (Int.of_string_opt p) -> parse words (Some p) tag rest
     | "-t" :: t :: rest -> parse words prio (Some t) rest
     | word :: rest -> parse (word :: words) prio tag rest
     | [] -> String.concat ~sep:" " (List.rev words), prio, tag
@@ -118,7 +118,11 @@ let update id cmd value =
         (match state_of_string value with
          | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
          | None -> eprintf "%s is not a valid state" value)
-     | "prio" -> serialize (Set{id=Int32.of_string id; change=Prio value})
+     | "prio" ->
+        (match value with
+         | n when Option.is_some (Int.of_string_opt n) ->
+               serialize (Set{id=Int32.of_string id; change=Prio n})
+         | _ -> eprintf "Expected to be of type int: %s" value)
      | "tag" -> serialize (Set{id=Int32.of_string id; change=Tag value})
      | _ -> eprintf "Unknown command %s" cmd)
 
@@ -135,10 +139,11 @@ let list () =
   |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
   |> List.rev
   |> List.iter ~f:( fun (_, x) ->
-      printf "[%lx] %s [%s] %s\n" x.id
+      printf "[%lx] %s [%s] %s [%s]\n" x.id
         (ansi_encode_prio (Option.value x.prio ~default:00 ))
         (Option.value x.state ~default:"None")
         x.summary
+        (Option.value x.tag ~default:"None")
     )
 
 let run = function
