@@ -21,12 +21,14 @@ type task = {
     summary: string;
     prio: int option;
     state: string option;
+    tag: string option;
   }
 
 type change =
   |Summary of string
   |Prio of string
   |State of state
+  |Tag of string
 
 type action =
   | Create of {
@@ -56,14 +58,15 @@ let get_state () =
          match String.split line ~on:',' with
          | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
             let id = task_id_of_hex id in
-            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None}
+            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None; tag=None}
          | [id; "ADD"; change; value; _] ->
             let id = task_id_of_hex id in
             (match change with
             | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
             | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
             | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
-            | _ -> eprintf "Unknown database change %s\n" change; acc )
+            | "TAG" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with tag = Some value}))
+            | _ -> eprintf "Unknown database change %s\n\n%!" change; acc )
          | _ -> acc
        )
 
@@ -71,6 +74,7 @@ let encode_change = function
   | Summary s -> "SUMMARY", s
   | Prio p -> "PRIO", p
   | State s -> "STATE", string_of_state s
+  | Tag t -> "TAG", t
 
 let serialize action =
   let current_time = Time_float.to_string_utc @@ Time_float.now () in
@@ -87,35 +91,40 @@ let get_new_id () =
   | None -> 1l
 
 let add args =
-  let rec parse words prio = function
-    | "-p" :: p :: rest -> parse words (Some p) rest
-    | word :: rest -> parse (word :: words) prio rest
-    | [] -> String.concat ~sep:" " (List.rev words), prio
+  let rec parse words prio tag = function
+    | "-p" :: p :: rest when Option.is_some (Int.of_string_opt p) -> parse words (Some p) tag rest
+    | "-t" :: t :: rest -> parse words prio (Some t) rest
+    | word :: rest -> parse (word :: words) prio tag rest
+    | [] -> String.concat ~sep:" " (List.rev words), prio, tag
     in
-    match parse [] None args with
-    | "", _ -> eprintf "Add needs some words for the summary"
-    | summary, prio when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported"
-    | summary, prio ->
+    match parse [] None None args  with
+    | "", _ , _ -> eprintf "Add needs some words for the summary\n%!"
+    | summary, prio, tag when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported\n%!"
+    | summary, prio, tag ->
        let id = get_new_id () in
        serialize (Create {id = id; summary = summary});
        serialize (Set {id = id;change = State Todo});
-       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}))
+       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}));
+       Option.iter tag ~f:(fun t -> serialize (Set {id=id; change = Tag t}))
 
 let is_valid_id = fun id ->
   Map.mem (get_state ()) id
 
 let update id cmd value =
   if not @@ Map.mem (get_state()) (Int32.of_string id) then
-    eprintf "No task with id %s" id else
+    eprintf "No task with id %s\n%!" id else
     (match cmd with
      | "state" ->
         (match state_of_string value with
          | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
-         | None -> eprintf "%s is not a valid state" value)
+         | None -> eprintf "%s is not a valid state\n%!" value)
      | "prio" ->
         (match value with
-         | s -> serialize (Set{id=Int32.of_string id; change=Prio s}))
-     | _ -> eprintf "Unknown command %s" cmd)
+         | n when Option.is_some (Int.of_string_opt n) ->
+               serialize (Set{id=Int32.of_string id; change=Prio n})
+         | _ -> eprintf "Expected to be of type int: %s\n%!" value)
+     | "tag" -> serialize (Set{id=Int32.of_string id; change=Tag value})
+     | _ -> eprintf "Unknown command %s\n%!" cmd)
 
 let ansi_encode_prio = fun x ->
 match x with
@@ -123,17 +132,18 @@ match x with
   | n when n >  30 && n <= 60  -> x |> sprintf "\027[1;30;43m[%d]\027[0m"
   | n when n >  60 && n <= 90  -> x |> sprintf "\027[1;30;48;5;208m[%d]\027[0m"
   | n when n >  90             -> x |> sprintf "\027[1;30;41m[%d]\027[0m"
-  | _ -> eprintf "Invalid prio %d" x; sprintf "[--]"
+  | _ -> eprintf "Invalid prio %d\n%!" x; sprintf "[--]"
 
 let list () =
   Map.to_alist (get_state ())
   |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
   |> List.rev
   |> List.iter ~f:( fun (_, x) ->
-      printf "[%lx] %s [%s] %s\n" x.id
+      printf "[%lx] %s [%s] %s [%s]\n" x.id
         (ansi_encode_prio (Option.value x.prio ~default:00 ))
         (Option.value x.state ~default:"None")
         x.summary
+        (Option.value x.tag ~default:"None")
     )
 
 let run = function
