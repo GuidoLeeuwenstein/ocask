@@ -137,6 +137,7 @@ match x with
 let list = function
   | [] ->
      Map.to_alist (get_state ())
+     |> List.filter ~f:(fun (_,x) -> not (Option.equal String.equal x.state (Some (string_of_state Done))))
      |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
      |> List.rev
      |> List.iter ~f:( fun (_, x) ->
@@ -171,8 +172,10 @@ let list = function
 
 
 let run = function
-  | "add" :: tail -> add tail;
+  | "add" :: tail -> add tail; list []
   | "update" :: id :: cmd :: value :: _ -> update id cmd value; list []
+  | "done" :: id :: _ -> update id "state" "Done"; list []
+  | "start" :: id :: _ -> update id "state" "In_progress"; list []
   | "list" :: tail -> list tail
   | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
