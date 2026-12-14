@@ -134,9 +134,8 @@ match x with
   | n when n >  90             -> x |> sprintf "\027[1;30;41m[%d]\027[0m"
   | _ -> eprintf "Invalid prio %d\n%!" x; sprintf "[--]"
 
-let list ?q () =
-  match q with
-  | None ->
+let list = function
+  | [] ->
      Map.to_alist (get_state ())
      |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
      |> List.rev
@@ -146,12 +145,13 @@ let list ?q () =
                          (Option.value x.state ~default:"None")
                          x.summary
                          (Option.value x.tag ~default:"None"))
-  | Some x ->
+  | x ->
      let rec filter inp qr =
        match inp with
        | [] -> List.rev qr
-       | "-t" :: tag  :: rest -> filter rest ((fun x -> Option.equal String.equal x.tag (Some tag)) :: qr)
-       | "-p" :: prio :: rest ->
+       | "-t" :: tag   :: rest -> filter rest ((fun x -> Option.equal String.equal x.tag (Some tag)) :: qr)
+       | "-s" :: state :: rest -> filter rest ((fun x -> Option.equal String.equal x.state (Some state)) :: qr)
+       | "-p" :: prio  :: rest ->
           (match int_of_string_opt prio with
            | Some p -> filter rest ((fun x -> (Option.value x.prio ~default:0) >= p) :: qr)
            | None -> eprintf "Prio NaN: %s\n%!" prio; filter rest qr)
@@ -172,8 +172,8 @@ let list ?q () =
 
 let run = function
   | "add" :: tail -> add tail;
-  | "update" :: id :: cmd :: value :: _ -> update id cmd value; list ()
-  | "list" :: tail -> list ~q:tail ()
+  | "update" :: id :: cmd :: value :: _ -> update id cmd value; list []
+  | "list" :: tail -> list tail
   | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
