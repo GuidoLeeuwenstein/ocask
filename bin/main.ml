@@ -134,22 +134,49 @@ match x with
   | n when n >  90             -> x |> sprintf "\027[1;30;41m[%d]\027[0m"
   | _ -> eprintf "Invalid prio %d\n%!" x; sprintf "[--]"
 
-let list () =
-  Map.to_alist (get_state ())
-  |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
-  |> List.rev
-  |> List.iter ~f:( fun (_, x) ->
-      printf "[%lx] %s [%s] %s [%s]\n" x.id
-        (ansi_encode_prio (Option.value x.prio ~default:00 ))
-        (Option.value x.state ~default:"None")
-        x.summary
-        (Option.value x.tag ~default:"None")
-    )
+let list = function
+  | [] ->
+     Map.to_alist (get_state ())
+     |> List.filter ~f:(fun (_,x) -> not (Option.equal String.equal x.state (Some (string_of_state Done))))
+     |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
+     |> List.rev
+     |> List.iter ~f:( fun (_, x) ->
+                       printf "[%lx] %s [%s] %s [%s]\n" x.id
+                         (ansi_encode_prio (Option.value x.prio ~default:00 ))
+                         (Option.value x.state ~default:"None")
+                         x.summary
+                         (Option.value x.tag ~default:"None"))
+  | x ->
+     let rec filter inp qr =
+       match inp with
+       | [] -> List.rev qr
+       | "-t" :: tag   :: rest -> filter rest ((fun x -> Option.equal String.equal x.tag (Some tag)) :: qr)
+       | "-s" :: state :: rest -> filter rest ((fun x -> Option.equal String.equal x.state (Some state)) :: qr)
+       | "-p" :: prio  :: rest ->
+          (match int_of_string_opt prio with
+           | Some p -> filter rest ((fun x -> (Option.value x.prio ~default:0) >= p) :: qr)
+           | None -> eprintf "Prio NaN: %s\n%!" prio; filter rest qr)
+       | x :: rest -> eprintf "Badly formatted qury %s \n%!" x; filter rest qr
+     in
+     let qr = filter x [] in
+     Map.to_alist (get_state ())
+     |> List.filter ~f:(fun (_,x) -> (List.exists qr ~f:(fun predicate -> predicate x )))
+     |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
+     |> List.rev
+     |> List.iter ~f:( fun (_, x) ->
+                       printf "[%lx] %s [%s] %s [%s]\n" x.id
+                         (ansi_encode_prio (Option.value x.prio ~default:00 ))
+                         (Option.value x.state ~default:"None")
+                         x.summary
+                         (Option.value x.tag ~default:"None"))
+
 
 let run = function
-  | "add" :: tail -> add tail;
-  | "update" :: id :: cmd :: value :: _ -> update id cmd value; list ()
-  | "list" :: _ -> list ()
+  | "add" :: tail -> add tail; list []
+  | "update" :: id :: cmd :: value :: _ -> update id cmd value; list []
+  | "done" :: id :: _ -> update id "state" "Done"; list []
+  | "start" :: id :: _ -> update id "state" "In_progress"; list []
+  | "list" :: tail -> list tail
   | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
