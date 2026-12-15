@@ -32,7 +32,7 @@ type change =
 
 type action =
   | Create of {
-     id: task_id;
+      id: task_id;
       summary: string;
     }
   | Set of {
@@ -46,9 +46,9 @@ let app_data_file: string =
 
 let write_to_file obj =
   let c = Out_channel.create ~append:true app_data_file in
-   Out_channel.output_string c obj;
-   Out_channel.output_char c '\n';
-   Out_channel.close c
+  Out_channel.output_string c obj;
+  Out_channel.output_char c '\n';
+  Out_channel.close c
 
 let task_id_of_hex (s : string) : task_id = Int32.of_string ("0x" ^ s)
 
@@ -62,11 +62,11 @@ let get_state () =
          | [id; "ADD"; change; value; _] ->
             let id = task_id_of_hex id in
             (match change with
-            | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
-            | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
-            | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
-            | "TAG" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with tag = Some value}))
-            | _ -> eprintf "Unknown database change %s\n\n%!" change; acc )
+             | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
+             | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
+             | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
+             | "TAG" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with tag = Some value}))
+             | _ -> eprintf "Unknown database change %s\n\n%!" change; acc )
          | _ -> acc
        )
 
@@ -82,8 +82,8 @@ let serialize action =
     match action with
     | Create { id; summary } -> id, "CREATE", ("SUMMARY", summary)
     | Set {id; change} -> id, "ADD", encode_change change
-    in
-    write_to_file @@ sprintf "%lX,%s,%s,%s,%s" id kind field value current_time
+  in
+  write_to_file @@ sprintf "%lX,%s,%s,%s,%s" id kind field value current_time
 
 let get_new_id () =
   match Map.max_elt (get_state ()) with
@@ -96,16 +96,16 @@ let add args =
     | "-t" :: t :: rest -> parse words prio (Some t) rest
     | word :: rest -> parse (word :: words) prio tag rest
     | [] -> String.concat ~sep:" " (List.rev words), prio, tag
-    in
-    match parse [] None None args  with
-    | "", _ , _ -> eprintf "Add needs some words for the summary\n%!"
-    | summary, prio, tag when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported\n%!"
-    | summary, prio, tag ->
-       let id = get_new_id () in
-       serialize (Create {id = id; summary = summary});
-       serialize (Set {id = id;change = State Todo});
-       Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}));
-       Option.iter tag ~f:(fun t -> serialize (Set {id=id; change = Tag t}))
+  in
+  match parse [] None None args  with
+  | "", _ , _ -> eprintf "Add needs some words for the summary\n%!"
+  | summary, prio, tag when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported\n%!"
+  | summary, prio, tag ->
+     let id = get_new_id () in
+     serialize (Create {id = id; summary = summary});
+     serialize (Set {id = id;change = State Todo});
+     Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}));
+     Option.iter tag ~f:(fun t -> serialize (Set {id=id; change = Tag t}))
 
 let is_valid_id = fun id ->
   Map.mem (get_state ()) id
@@ -121,20 +121,20 @@ let update id cmd value =
      | "prio" ->
         (match value with
          | n when Option.is_some (Int.of_string_opt n) ->
-               serialize (Set{id=Int32.of_string id; change=Prio n})
+            serialize (Set{id=Int32.of_string id; change=Prio n})
          | _ -> eprintf "Expected to be of type int: %s\n%!" value)
      | "tag" -> serialize (Set{id=Int32.of_string id; change=Tag value})
      | _ -> eprintf "Unknown command %s\n%!" cmd)
 
 let ansi_encode_prio = fun x ->
-match x with
+  match x with
   | n when n <= 30             -> x |> sprintf "\027[1;30;44m[%d]\027[0m"
   | n when n >  30 && n <= 60  -> x |> sprintf "\027[1;30;43m[%d]\027[0m"
   | n when n >  60 && n <= 90  -> x |> sprintf "\027[1;30;48;5;208m[%d]\027[0m"
   | n when n >  90             -> x |> sprintf "\027[1;30;41m[%d]\027[0m"
   | _ -> eprintf "Invalid prio %d\n%!" x; sprintf "[--]"
 
-let list inp =
+let list ?size inp =
   let rec aux inp qr =
     match inp with
     | [] -> List.rev qr
@@ -151,8 +151,10 @@ let list inp =
   |> (if not @@ List.is_empty qr
       then List.filter ~f:(fun (_,x) -> (List.exists qr ~f:(fun predicate -> predicate x )))
       else Fun.id)
-  |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare (Option.value a.prio ~default:00) (Option.value b.prio ~default:00))
-  |> List.rev
+  |> List.sort ~compare:(fun (_,a) (_,b) -> Int.compare
+                              (Option.value a.prio ~default:00)
+                              (Option.value b.prio ~default:00))
+  |> (fun l -> match size with | Some s -> List.take l s | None -> l)
   |> List.iter ~f:( fun (_, x) ->
                     printf "[%lx] %s [%s] %s [%s]\n" x.id
                       (ansi_encode_prio (Option.value x.prio ~default:00 ))
@@ -167,6 +169,7 @@ let run = function
   | "done" :: id :: _ -> update id "state" "Done"; list []
   | "start" :: id :: _ -> update id "state" "In_progress"; list []
   | "list" :: tail -> list tail
+  | "head" :: tail -> list ~size:5 tail
   | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
