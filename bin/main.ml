@@ -128,6 +128,7 @@ let update id cmd value =
 
 let ansi_encode_prio = fun x ->
   match x with
+  | n when n =  00             ->      sprintf "\027[1;30;44m[00]\027[0m"
   | n when n <= 30             -> x |> sprintf "\027[1;30;44m[%d]\027[0m"
   | n when n >  30 && n <= 60  -> x |> sprintf "\027[1;30;43m[%d]\027[0m"
   | n when n >  60 && n <= 90  -> x |> sprintf "\027[1;30;48;5;208m[%d]\027[0m"
@@ -146,7 +147,7 @@ let list ?size inp =
         | None -> eprintf "Prio NaN: %s\n%!" prio; aux rest qr)
     | x :: rest -> eprintf "Badly formatted qury %s \n%!" x; aux rest qr
   in
-  let qr = aux inp [] in
+  let qr = aux inp [(fun x -> not @@ Option.equal String.equal x.state (Some "Done"))] in
   Map.to_alist (get_state ())
   |> (if not @@ List.is_empty qr
       then List.filter ~f:(fun (_,x) -> (List.exists qr ~f:(fun predicate -> predicate x )))

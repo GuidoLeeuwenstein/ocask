@@ -3,3 +3,7 @@
  (name main)
  (libraries ocask unix core xdg)
  (preprocess(pps ppx_jane)))
+
+(env
+(release
+(ocamlopt_flags (:standard -O3 -unboxed-types))))
