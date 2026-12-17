@@ -1,95 +1,5 @@
 open! Core
 
-type state = Todo | In_progress | On_hold | Done
-let state_of_string = function
-  | "Todo" -> Some Todo
-  | "In_progress" -> Some In_progress
-  | "On_hold" -> Some On_hold
-  | "Done" -> Some Done
-  | _ -> None
-
-let string_of_state = function
-  |  Todo -> "Todo"
-  |  In_progress -> "In_progress"
-  |  On_hold -> "On_hold"
-  |  Done -> "Done"
-
-type task_id = Int32.t
-
-type task = {
-    id: task_id;
-    summary: string;
-    prio: int option;
-    state: string option;
-    tag: string option;
-  }
-
-type change =
-  |Summary of string
-  |Prio of string
-  |State of state
-  |Tag of string
-
-type action =
-  | Create of {
-      id: task_id;
-      summary: string;
-    }
-  | Set of {
-      id: task_id;
-      change: change;
-    }
-
-let app_data_file: string =
-  let xdg = Xdg.create ~env:Sys.getenv () in
-  Filename.concat (Xdg.data_dir xdg) "ocask"
-
-let write_to_file obj =
-  let c = Out_channel.create ~append:true app_data_file in
-  Out_channel.output_string c obj;
-  Out_channel.output_char c '\n';
-  Out_channel.close c
-
-let task_id_of_hex (s : string) : task_id = Int32.of_string ("0x" ^ s)
-
-let get_state () =
-  In_channel.read_lines app_data_file
-  |> List.fold ~init:Int32.Map.empty ~f:(fun acc line ->
-         match String.split line ~on:',' with
-         | [id; "CREATE"; "SUMMARY"; summary; _ ] ->
-            let id = task_id_of_hex id in
-            Map.set acc ~key:id ~data:{ id; summary; prio=None; state=None; tag=None}
-         | [id; "ADD"; change; value; _] ->
-            let id = task_id_of_hex id in
-            (match change with
-             | "PRIO" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with prio = Some (Int.of_string value) }))
-             | "SUMMARY" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with summary = value}))
-             | "STATE" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with state = Some value}))
-             | "TAG" -> Map.change acc id ~f:( Option.map ~f:(fun t -> {t with tag = Some value}))
-             | _ -> eprintf "Unknown database change %s\n\n%!" change; acc )
-         | _ -> acc
-       )
-
-let encode_change = function
-  | Summary s -> "SUMMARY", s
-  | Prio p -> "PRIO", p
-  | State s -> "STATE", string_of_state s
-  | Tag t -> "TAG", t
-
-let serialize action =
-  let current_time = Time_float.to_string_utc @@ Time_float.now () in
-  let id, kind, (field, value) =
-    match action with
-    | Create { id; summary } -> id, "CREATE", ("SUMMARY", summary)
-    | Set {id; change} -> id, "ADD", encode_change change
-  in
-  write_to_file @@ sprintf "%lX,%s,%s,%s,%s" id kind field value current_time
-
-let get_new_id () =
-  match Map.max_elt (get_state ()) with
-  | Some (max_id, _) -> Int32.succ max_id
-  | None -> 1l
-
 let add args =
   let rec parse words prio tag = function
     | "-p" :: p :: rest when Option.is_some (Int.of_string_opt p) -> parse words (Some p) tag rest
@@ -101,29 +11,26 @@ let add args =
   | "", _ , _ -> eprintf "Add needs some words for the summary\n%!"
   | summary, prio, tag when (String.mem summary ',') -> eprintf "Summary contains a comma which is unsupported\n%!"
   | summary, prio, tag ->
-     let id = get_new_id () in
-     serialize (Create {id = id; summary = summary});
-     serialize (Set {id = id;change = State Todo});
-     Option.iter prio ~f:(fun p -> serialize (Set {id=id; change = Prio p}));
-     Option.iter tag ~f:(fun t -> serialize (Set {id=id; change = Tag t}))
-
-let is_valid_id = fun id ->
-  Map.mem (get_state ()) id
+     let id = Store.get_new_id () in
+     Store.serialize (Create {id = id; summary = summary});
+     Store.serialize (Set {id = id;change = State Todo});
+     Option.iter prio ~f:(fun p -> Store.serialize (Set {id=id; change = Prio p}));
+     Option.iter tag ~f:(fun t -> Store.serialize (Set {id=id; change = Tag t}))
 
 let update id cmd value =
-  if not @@ Map.mem (get_state()) (Int32.of_string id) then
+  if not @@ Map.mem (Store.get_state()) (Int32.of_string id) then
     eprintf "No task with id %s\n%!" id else
     (match cmd with
      | "state" ->
-        (match state_of_string value with
-         | Some s -> serialize (Set{id=Int32.of_string id; change=State s})
+        (match Store.state_of_string value with
+         | Some s -> Store.serialize (Set{id=Int32.of_string id; change=State s})
          | None -> eprintf "%s is not a valid state\n%!" value)
      | "prio" ->
         (match value with
          | n when Option.is_some (Int.of_string_opt n) ->
-            serialize (Set{id=Int32.of_string id; change=Prio n})
+            Store.serialize (Set{id=Int32.of_string id; change=Prio n})
          | _ -> eprintf "Expected to be of type int: %s\n%!" value)
-     | "tag" -> serialize (Set{id=Int32.of_string id; change=Tag value})
+     | "tag" -> Store.serialize (Set{id=Int32.of_string id; change=Tag value})
      | _ -> eprintf "Unknown command %s\n%!" cmd)
 
 let ansi_encode_prio = fun x ->
@@ -139,8 +46,8 @@ let list ?size inp =
   let rec aux inp qr =
     match inp with
     | [] -> List.rev qr
-    | "-t" :: tag   :: rest -> aux rest ((fun x -> Option.equal String.equal x.tag (Some tag)) :: qr)
-    | "-s" :: state :: rest -> aux rest ((fun x -> Option.equal String.equal x.state (Some state)) :: qr)
+    | "-t" :: tag   :: rest -> aux rest ((fun (x : Store.t) -> Option.equal String.equal x.tag (Some tag)) :: qr)
+    | "-s" :: state :: rest -> aux rest ((fun (x : Store.t) -> Option.equal String.equal x.state (Some state)) :: qr)
     | "-p" :: prio  :: rest ->
        (match int_of_string_opt prio with
         | Some p -> aux rest ((fun x -> (Option.value x.prio ~default:0) >= p) :: qr)
@@ -148,7 +55,7 @@ let list ?size inp =
     | x :: rest -> eprintf "Badly formatted qury %s \n%!" x; aux rest qr
   in
   let qr = aux inp [(fun x -> not @@ Option.equal String.equal x.state (Some "Done"))] in
-  Map.to_alist (get_state ())
+  Map.to_alist (Store.get_state ())
   |> (if not @@ List.is_empty qr
       then List.filter ~f:(fun (_,x) -> (List.exists qr ~f:(fun predicate -> predicate x )))
       else Fun.id)
@@ -171,7 +78,7 @@ let run = function
   | "start" :: id :: _ -> update id "state" "In_progress"; list []
   | "list" :: tail -> list tail
   | "head" :: tail -> list ~size:5 tail
-  | "init" :: _ -> Out_channel.with_file app_data_file ~append:true ~f:ignore
+  | "init" :: _ -> Out_channel.with_file Store.app_data_file ~append:true ~f:ignore
   | _ -> Printf.printf("Wrong arguments supplied\n")
 
 let () =
